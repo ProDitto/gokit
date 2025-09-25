@@ -1,18 +1,24 @@
 package goship
 
 import (
+	"strings"
 	"time"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/spf13/viper"
 )
 
-// Config is the top-level configuration struct for the application.
-type Config struct {
-	App     AppConfig     `mapstructure:"app" validate:"required"`
-	Server  ServerConfig  `mapstructure:"server" validate:"required"`
-	JWT     JWTConfig     `mapstructure:"jwt" validate:"required"`
-	Metrics MetricsConfig `mapstructure:"metrics"` // Added from attempted
+// PprofProtectionConfig defines security mechanisms for pprof.
+type PprofProtectionConfig struct {
+	BasicAuth   map[string]string `mapstructure:"basic_auth" validate:""`
+	APIKey      string            `mapstructure:"api_key" validate:""`
+	IPWhitelist []string          `mapstructure:"ip_whitelist" validate:""`
+}
+
+// PprofConfig holds configuration for the pprof debugging endpoints.
+type PprofConfig struct {
+	Enabled    bool                  `mapstructure:"enabled" validate:""`
+	Protection PprofProtectionConfig `mapstructure:"protection" validate:""`
 }
 
 // AppConfig holds application-specific configuration.
@@ -23,60 +29,72 @@ type AppConfig struct {
 
 // ServerConfig holds HTTP server configuration.
 type ServerConfig struct {
-	Port            string        `mapstructure:"port" validate:"required,numeric"` // Kept original `numeric` validation
-	ReadTimeout     time.Duration `mapstructure:"readTimeout"`
-	WriteTimeout    time.Duration `mapstructure:"writeTimeout"`
-	IdleTimeout     time.Duration `mapstructure:"idleTimeout"`
-	ShutdownTimeout time.Duration `mapstructure:"shutdownTimeout"`
+	Port            string        `mapstructure:"port" validate:"required,numeric"`
+	ReadTimeout     time.Duration `mapstructure:"read_timeout" validate:"required"`
+	WriteTimeout    time.Duration `mapstructure:"write_timeout" validate:"required"`
+	IdleTimeout     time.Duration `mapstructure:"idle_timeout" validate:"required"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout" validate:"required"`
 }
 
 // JWTConfig holds JWT authentication configuration.
 type JWTConfig struct {
 	Secret string        `mapstructure:"secret" validate:"required"`
-	TTL    time.Duration `mapstructure:"ttl" validate:"required"` // Added `validate:"required"` from attempted
+	TTL    time.Duration `mapstructure:"ttl" validate:"required"`
 }
 
 // MetricsConfig holds configuration for Prometheus metrics.
 type MetricsConfig struct {
-	Enabled bool `mapstructure:"enabled"`
+	Enabled bool `mapstructure:"enabled" validate:""`
+}
+
+// Config is the top-level configuration struct for the application.
+type Config struct {
+	App     AppConfig     `mapstructure:"app" validate:"required"`
+	Server  ServerConfig  `mapstructure:"server" validate:"required"`
+	JWT     JWTConfig     `mapstructure:"jwt" validate:"required"`
+	Metrics MetricsConfig `mapstructure:"metrics" validate:""`
+	Pprof   PprofConfig   `mapstructure:"pprof" validate:""`
 }
 
 // LoadConfig loads configuration from the specified path.
 func LoadConfig(path string) (*Config, error) {
-	viper.AddConfigPath(path)
-	viper.SetConfigName("config")
-	viper.SetConfigType("yaml")
-	viper.AutomaticEnv()
-	viper.SetEnvPrefix("GOSHIP")
+	v := viper.New()
+	v.AddConfigPath(path)
+	v.SetConfigName("config")
+	v.SetConfigType("yaml")
+	v.AutomaticEnv()
+	v.SetEnvPrefix("GOSHIP")
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 
 	// Set default values
-	viper.SetDefault("app.name", "goship-app")
-	viper.SetDefault("app.env", "development")
-	viper.SetDefault("server.port", "8080")
-	viper.SetDefault("server.readTimeout", 5*time.Second)   // Adopted time.Duration from attempted
-	viper.SetDefault("server.writeTimeout", 10*time.Second)  // Adopted time.Duration from attempted
-	viper.SetDefault("server.idleTimeout", 120*time.Second) // Adopted time.Duration from attempted
-	viper.SetDefault("server.shutdownTimeout", 15*time.Second) // Adopted time.Duration from attempted
-	// viper.SetDefault("jwt.secret", "default-super-secret-key-change-me") // Removed default for security, as in attempted
-	viper.SetDefault("jwt.ttl", 1*time.Hour) // Adopted time.Duration from attempted
-	viper.SetDefault("metrics.enabled", true) // Added from attempted
+	v.SetDefault("app.name", "goship-app")
+	v.SetDefault("app.env", "development")
+	v.SetDefault("server.port", ":8080")
+	v.SetDefault("server.read_timeout", 5*time.Second)
+	v.SetDefault("server.write_timeout", 10*time.Second)
+	v.SetDefault("server.idle_timeout", 120*time.Second)
+	v.SetDefault("server.shutdown_timeout", 15*time.Second)
+	// viper.SetDefault("jwt.secret", "default-super-secret-key-change-me")
+	v.SetDefault("jwt.ttl", 1*time.Hour)
+	v.SetDefault("metrics.enabled", true)
+	v.SetDefault("pprof.enabled", false)
 
-	if err := viper.ReadInConfig(); err != nil {
+	if err := v.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
 			return nil, err
 		}
 	}
 
-	var config Config
-	if err := viper.Unmarshal(&config); err != nil {
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
 	}
 
-	if err := config.Validate(); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 
-	return &config, nil
+	return &cfg, nil
 }
 
 // Validate performs validation on the Config struct.
