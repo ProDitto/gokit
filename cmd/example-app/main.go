@@ -3,90 +3,105 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"log"
+	"errors" // Kept for the failing health check example
+	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/user/goship/pkg/goship"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 func main() {
-	// 1. Load config
+	// --- Configuration ---
 	cfg, err := goship.LoadConfig(".")
 	if err != nil {
-		log.Fatalf("failed to load config: %v", err)
+		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		os.Exit(1)
 	}
 
-	// 2. Setup logger
+	// --- Logger ---
 	var logger *zap.Logger
 	if cfg.App.Env == "development" {
-		logger, _ = zap.NewDevelopment()
+		config := zap.NewDevelopmentConfig()
+		config.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
+		logger, _ = config.Build()
 	} else {
 		logger, _ = zap.NewProduction()
 	}
 	defer logger.Sync()
 
-	// 3. Create app
+	// --- Application ---
 	app, err := goship.New(goship.Options{Config: cfg, Logger: logger})
 	if err != nil {
-		logger.Fatal("failed to create app", zap.Error(err))
+		app.Logger().Fatal("failed to create app", zap.Error(err))
 	}
 
-	// 4. Register lifecycle hooks
+	// --- Lifecycle Hooks ---
 	app.OnStart(func(ctx context.Context) error {
-		logger.Info("Executing OnStart hook: connecting to database...")
-		time.Sleep(100 * time.Millisecond) // Simulate connection
-		logger.Info("Database connection established")
-		return nil
-	})
-	app.OnStop(func(ctx context.Context) error {
-		logger.Info("Executing OnStop hook: closing database connection...")
-		time.Sleep(100 * time.Millisecond) // Simulate disconnection
-		logger.Info("Database connection closed")
+		app.Logger().Info("Executing OnStart hook: connecting to database...")
+		// Simulate connection delay
+		time.Sleep(100 * time.Millisecond)
+		app.Logger().Info("Database connection established.")
 		return nil
 	})
 
-	// 5. Setup JWT Manager
+	app.OnStop(func(ctx context.Context) error {
+		app.Logger().Info("Executing OnStop hook: closing database connection...")
+		// Simulate disconnection delay
+		time.Sleep(100 * time.Millisecond)
+		app.Logger().Info("Database connection closed.")
+		return nil
+	})
+
+	// --- Authentication ---
 	tokenManager, err := goship.NewJwtManagerHS(cfg.JWT.Secret, cfg.JWT.TTL)
 	if err != nil {
-		logger.Fatal("failed to create token manager", zap.Error(err))
+		app.Logger().Fatal("failed to create token manager", zap.Error(err))
 	}
 
-	// 6. Setup middleware
-	r := app.Router()
-	r.Use(goship.RequestID)
-	r.Use(goship.WithRequestLogger(logger))
-	r.Use(goship.Recoverer)
+	// --- Middleware ---
+	app.Router().Use(goship.RequestID)
+	app.Router().Use(goship.WithRequestLogger(app.Logger()))
+	app.Router().Use(goship.Recoverer)
 
-	// 7. Setup routes
-	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+	// --- Prometheus Metrics ---
+	if cfg.Metrics.Enabled {
+		goship.RegisterPrometheus(app.Router(), cfg.App.Name)
+		app.Logger().Info("Prometheus metrics enabled", zap.String("path", "/metrics"))
+	}
+
+	// --- Routes ---
+	app.Router().Get("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("Welcome to Goship!"))
 	})
 
-	// Example login route to get a token
-	r.Post("/login", func(w http.ResponseWriter, r *http.Request) {
+	// Public route to get a token
+	app.Router().Post("/login", func(w http.ResponseWriter, r *http.Request) {
 		// In a real app, you'd validate user credentials here
-		claims := map[string]interface{}{"user_id": "12345", "role": "user"}
+		claims := map[string]interface{}{
+			"user_id": "12345",
+			"role":    "user",
+		}
 		token, err := tokenManager.Generate(claims)
 		if err != nil {
-			http.Error(w, "failed to generate token", http.StatusInternalServerError)
+			http.Error(w, "Failed to generate token", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", "application/json") // Keep original for robustness
 		json.NewEncoder(w).Encode(map[string]string{"token": token})
 	})
 
-	// Protected routes
-	r.Route("/api", func(r chi.Router) {
+	// Protected route group
+	app.Router().Group(func(r chi.Router) {
 		r.Use(tokenManager.AuthMiddleware())
-
-		r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
+		r.Get("/api/me", func(w http.ResponseWriter, r *http.Request) {
 			claims := goship.ClaimsFromContext(r.Context())
 			if claims == nil {
-				http.Error(w, "could not retrieve claims", http.StatusInternalServerError)
+				http.Error(w, "Unauthorized", http.StatusUnauthorized) // Adopt attempted error message
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -94,23 +109,26 @@ func main() {
 		})
 	})
 
-	// 8. Register health checks
+	// --- Health Checks ---
 	app.RegisterHealth("database", func(ctx context.Context) error {
-		// Simulate a database check
+		// Simulate a successful database check
 		return nil
 	})
 	app.RegisterHealth("cache", func(ctx context.Context) error {
-		// Simulate a failing cache check
+		// Simulate a failing cache check (kept original behavior)
 		return errors.New("cache connection failed")
 	})
 
-	r.Get("/healthz", app.HealthzHandler())
-	r.Get("/readyz", app.ReadyzHandler())
+	app.Router().Get("/healthz", app.HealthzHandler())
+	app.Router().Get("/readyz", app.ReadyzHandler())
 
-	// 9. Run server
+	// --- Run Server ---
 	ctx := context.Background()
-	logger.Info("Starting server", zap.String("port", cfg.Server.Port))
+	app.Logger().Info("Starting server", zap.String("port", cfg.Server.Port)) // Keep original useful log
 	if err := goship.RunServer(ctx, app); err != nil {
-		logger.Fatal("server error", zap.Error(err))
+		app.Logger().Fatal("server error", zap.Error(err))
 	}
+
+	app.Logger().Info("Server shut down gracefully") // Add graceful shutdown log
 }
+
