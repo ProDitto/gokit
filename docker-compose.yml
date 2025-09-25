@@ -1,0 +1,23 @@
+version: '3.8'
+
+# This file is a placeholder for services needed for integration testing,
+# such as Redis for JWT revocation lists or a database.
+#
+# To use it, uncomment and configure the services you need.
+#
+# Example:
+# services:
+#   redis:
+#     image: "redis:7-alpine"
+#     ports:
+#       - "6379:6379"
+#
+#   postgres:
+#     image: "postgres:15-alpine"
+#     environment:
+#       - POSTGRES_USER=user
+#       - POSTGRES_PASSWORD=password
+#       - POSTGRES_DB=testdb
+#     ports:
+#       - "5432:5432"
+

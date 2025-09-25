@@ -1,39 +1,35 @@
-.PHONY: build test lint run-example tidy
+.PHONY: all build clean test lint run-example tidy
 
-# Go parameters
 GOCMD=go
 GOBUILD=$(GOCMD) build
 GOCLEAN=$(GOCMD) clean
 GOTEST=$(GOCMD) test
 GOGET=$(GOCMD) get
-GOLINT=golangci-lint
+# GOLINT=golangci-lint run
+GOLINT=$(GOCMD) vet
 GORUN=$(GOCMD) run
 GOTIDY=$(GOCMD) mod tidy
-
-# Binary names
 BINARY_NAME=example-app
 BINARY_UNIX=$(BINARY_NAME)
 
 all: build
 
 build:
-	$(GOBUILD) -o ./bin/$(BINARY_NAME) ./cmd/example-app
+	$(GOBUILD) -o bin/$(BINARY_NAME) -v cmd/example-app/main.go
 
 test:
 	$(GOTEST) -v ./...
 
-# Note: Requires golangci-lint to be installed
 lint:
-	# $(GOLINT) run
-	go vet ./...
+	$(GOLINT) ./...
 
 run-example:
-	$(GORUN) ./cmd/example-app
+	$(GORUN) cmd/example-app/main.go
 
 tidy:
 	$(GOTIDY)
 
 clean:
-	$(GOCLEAN)
-	rm -f ./bin/$(BINARY_NAME)
+	$(GOCLEAN) -testcache
+	rm -f bin/$(BINARY_UNIX)
 
