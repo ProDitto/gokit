@@ -2,21 +2,23 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
+	"time"
 
-	"github.com/user/goship/pkg/goship"
+	"github.com/user/goship"
 	"go.uber.org/zap"
 )
 
 func main() {
-	// Load configuration
+	// 1. Load configuration
 	cfg, err := goship.LoadConfig(".")
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}
 
-	// Initialize logger
+	// 2. Initialize logger
 	var logger *zap.Logger
 	if cfg.App.Env == "development" {
 		logger, err = zap.NewDevelopment()
@@ -24,11 +26,11 @@ func main() {
 		logger, err = zap.NewProduction()
 	}
 	if err != nil {
-		log.Fatalf("failed to initialize logger: %v", err)
+		log.Fatalf("failed to create logger: %v", err)
 	}
 	defer logger.Sync()
 
-	// Create a new app
+	// 3. Create a new Goship app
 	app, err := goship.New(goship.Options{
 		Config: cfg,
 		Logger: logger,
@@ -37,27 +39,39 @@ func main() {
 		logger.Fatal("failed to create app", zap.Error(err))
 	}
 
-	// Example: Register a simple start and stop hook
+	// 4. Register lifecycle hooks
 	app.OnStart(func(ctx context.Context) error {
-		app.Logger().Info("Executing example start hook")
-		// In a real app, you might initialize a database connection here
+		logger.Info("Executing OnStart hook: connecting to services...")
+		// Simulate a delay
+		time.Sleep(100 * time.Millisecond)
+		logger.Info("OnStart hook completed.")
 		return nil
 	})
 
 	app.OnStop(func(ctx context.Context) error {
-		app.Logger().Info("Executing example stop hook")
-		// In a real app, you might close database connections here
+		logger.Info("Executing OnStop hook: disconnecting from services...")
+		// Simulate a delay
+		time.Sleep(100 * time.Millisecond)
+		logger.Info("OnStop hook completed.")
 		return nil
 	})
 
-	// Example: Setup a simple route
+	// 5. Setup middleware
+	app.Router().Use(goship.RequestID)
+	app.Router().Use(goship.WithRequestLogger(app.Logger()))
+	app.Router().Use(goship.Recoverer)
+
+	// 6. Setup routes
 	app.Router().Get("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("Welcome to Goship!"))
+		// Use the request-scoped logger from the context
+		reqLogger := goship.LoggerFromContext(r.Context())
+		reqLogger.Info("Handling request for /")
+		fmt.Fprintf(w, "Welcome to Goship! App: %s, Env: %s", cfg.App.Name, cfg.App.Env)
 	})
 
-	// Run the server
+	// 7. Run the server
 	if err := goship.RunServer(context.Background(), app); err != nil {
-		app.Logger().Fatal("Server failed to run", zap.Error(err))
+		logger.Fatal("server failed", zap.Error(err))
 	}
 }
 
