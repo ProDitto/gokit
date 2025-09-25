@@ -9,9 +9,9 @@ import (
 type contextKey string
 
 const (
-	loggerKey    contextKey = "logger"
-	claimsKey    contextKey = "claims"
-	requestIDKey contextKey = "requestID"
+	loggerKey    = contextKey("logger")
+	claimsKey    = contextKey("claims")
+	requestIDKey = contextKey("requestID")
 )
 
 // ContextWithLogger returns a new context with the provided logger.
@@ -37,10 +37,11 @@ func ContextWithClaims(ctx context.Context, claims map[string]interface{}) conte
 // ClaimsFromContext retrieves the claims from the context.
 // It returns nil if no claims are found.
 func ClaimsFromContext(ctx context.Context) map[string]interface{} {
-	if claims, ok := ctx.Value(claimsKey).(map[string]interface{}); ok {
-		return claims
+	claims, ok := ctx.Value(claimsKey).(map[string]interface{})
+	if !ok {
+		return nil
 	}
-	return nil
+	return claims
 }
 
 // ContextWithRequestID returns a new context with the provided request ID.

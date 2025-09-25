@@ -1,17 +1,17 @@
 package goship
 
 import (
-	"strings"
 	"time"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/spf13/viper"
 )
 
-// Config holds all configuration for the application.
+// Config is the top-level configuration struct.
 type Config struct {
 	App    AppConfig    `mapstructure:"app" validate:"required"`
 	Server ServerConfig `mapstructure:"server" validate:"required"`
+	JWT    JWTConfig    `mapstructure:"jwt" validate:"required"`
 }
 
 // AppConfig holds application-specific configuration.
@@ -20,54 +20,61 @@ type AppConfig struct {
 	Env  string `mapstructure:"env" validate:"required,oneof=development production"`
 }
 
-// ServerConfig holds server-specific configuration.
+// ServerConfig holds HTTP server-specific configuration.
 type ServerConfig struct {
 	Port            string        `mapstructure:"port" validate:"required,numeric"`
-	ReadTimeout     time.Duration `mapstructure:"readTimeout" validate:"required"`
-	WriteTimeout    time.Duration `mapstructure:"writeTimeout" validate:"required"`
-	IdleTimeout     time.Duration `mapstructure:"idleTimeout" validate:"required"`
-	ShutdownTimeout time.Duration `mapstructure:"shutdownTimeout" validate:"required"`
+	ReadTimeout     time.Duration `mapstructure:"readTimeout"`
+	WriteTimeout    time.Duration `mapstructure:"writeTimeout"`
+	IdleTimeout     time.Duration `mapstructure:"idleTimeout"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdownTimeout"`
 }
 
-// LoadConfig reads configuration from file or environment variables.
-func LoadConfig(path string) (*Config, error) {
-	v := viper.New()
-	v.AddConfigPath(path)
-	v.SetConfigName("config")
-	v.SetConfigType("yaml")
+// JWTConfig holds JWT-specific configuration.
+type JWTConfig struct {
+	Secret string        `mapstructure:"secret" validate:"required"`
+	TTL    time.Duration `mapstructure:"ttl"`
+}
 
-	v.AutomaticEnv()
-	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+// LoadConfig loads configuration from file and environment variables.
+func LoadConfig(path string) (*Config, error) {
+	viper.AddConfigPath(path)
+	viper.SetConfigName("config")
+	viper.SetConfigType("yaml")
+	viper.AutomaticEnv()
+	viper.SetEnvPrefix("GOSHIP")
 
 	// Set default values
-	v.SetDefault("app.name", "goship-app")
-	v.SetDefault("app.env", "development")
-	v.SetDefault("server.port", "8080")
-	v.SetDefault("server.readTimeout", "5s")
-	v.SetDefault("server.writeTimeout", "10s")
-	v.SetDefault("server.idleTimeout", "120s")
-	v.SetDefault("server.shutdownTimeout", "15s")
+	viper.SetDefault("app.name", "goship-app")
+	viper.SetDefault("app.env", "development")
+	viper.SetDefault("server.port", "8080")
+	viper.SetDefault("server.readTimeout", "5s")
+	viper.SetDefault("server.writeTimeout", "10s")
+	viper.SetDefault("server.idleTimeout", "120s")
+	viper.SetDefault("server.shutdownTimeout", "15s")
+	viper.SetDefault("jwt.secret", "default-super-secret-key-change-me")
+	viper.SetDefault("jwt.ttl", "1h")
 
-	if err := v.ReadInConfig(); err != nil {
+	if err := viper.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
 			return nil, err
 		}
 	}
 
-	var c Config
-	if err := v.Unmarshal(&c); err != nil {
+	var config Config
+	if err := viper.Unmarshal(&config); err != nil {
 		return nil, err
 	}
 
-	if err := c.Validate(); err != nil {
+	if err := config.Validate(); err != nil {
 		return nil, err
 	}
 
-	return &c, nil
+	return &config, nil
 }
 
-// Validate validates the configuration struct.
+// Validate performs validation on the configuration struct.
 func (c *Config) Validate() error {
 	validate := validator.New()
 	return validate.Struct(c)
 }
+
