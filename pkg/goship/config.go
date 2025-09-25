@@ -8,20 +8,23 @@ import (
 	"github.com/spf13/viper"
 )
 
-// PprofProtectionConfig defines security mechanisms for pprof.
+// PprofProtectionConfig defines security mechanisms for pprof debugging endpoints.
 type PprofProtectionConfig struct {
-	BasicAuth   map[string]string `mapstructure:"basic_auth" validate:""`
-	APIKey      string            `mapstructure:"api_key" validate:""`
-	IPWhitelist []string          `mapstructure:"ip_whitelist" validate:""`
+	// BasicAuth credentials in a map of username -> password.
+	BasicAuth   map[string]string `mapstructure:"basicAuth"`
+	// APIKey is a secret key expected in the X-API-Key header.
+	APIKey      string            `mapstructure:"apiKey"`
+	// IPWhitelist is a list of allowed client IP addresses.
+	IPWhitelist []string          `mapstructure:"ipWhitelist"`
 }
 
 // PprofConfig holds configuration for the pprof debugging endpoints.
 type PprofConfig struct {
-	Enabled    bool                  `mapstructure:"enabled" validate:""`
-	Protection PprofProtectionConfig `mapstructure:"protection" validate:""`
+	Enabled    bool                  `mapstructure:"enabled"`
+	Protection PprofProtectionConfig `mapstructure:"protection"`
 }
 
-// AppConfig holds application-specific configuration.
+// AppConfig holds application-specific settings.
 type AppConfig struct {
 	Name string `mapstructure:"name" validate:"required"`
 	Env  string `mapstructure:"env" validate:"required,oneof=development production"`
@@ -30,33 +33,34 @@ type AppConfig struct {
 // ServerConfig holds HTTP server configuration.
 type ServerConfig struct {
 	Port            string        `mapstructure:"port" validate:"required,numeric"`
-	ReadTimeout     time.Duration `mapstructure:"read_timeout" validate:"required"`
-	WriteTimeout    time.Duration `mapstructure:"write_timeout" validate:"required"`
-	IdleTimeout     time.Duration `mapstructure:"idle_timeout" validate:"required"`
-	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout" validate:"required"`
+	ReadTimeout     time.Duration `mapstructure:"readTimeout" validate:"required"`
+	WriteTimeout    time.Duration `mapstructure:"writeTimeout" validate:"required"`
+	IdleTimeout     time.Duration `mapstructure:"idleTimeout" validate:"required"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdownTimeout" validate:"required"`
 }
 
 // JWTConfig holds JWT authentication configuration.
 type JWTConfig struct {
-	Secret string        `mapstructure:"secret" validate:"required"`
+	Secret string        `mapstructure:"secret" validate:"required,min=32"`
 	TTL    time.Duration `mapstructure:"ttl" validate:"required"`
 }
 
 // MetricsConfig holds configuration for Prometheus metrics.
 type MetricsConfig struct {
-	Enabled bool `mapstructure:"enabled" validate:""`
+	Enabled bool `mapstructure:"enabled"`
 }
 
-// Config is the top-level configuration struct for the application.
+// Config is the top-level configuration struct for the entire application.
 type Config struct {
 	App     AppConfig     `mapstructure:"app" validate:"required"`
 	Server  ServerConfig  `mapstructure:"server" validate:"required"`
 	JWT     JWTConfig     `mapstructure:"jwt" validate:"required"`
-	Metrics MetricsConfig `mapstructure:"metrics" validate:""`
-	Pprof   PprofConfig   `mapstructure:"pprof" validate:""`
+	Metrics MetricsConfig `mapstructure:"metrics"`
+	Pprof   PprofConfig   `mapstructure:"pprof"`
 }
 
-// LoadConfig loads configuration from the specified path.
+// LoadConfig loads configuration from a file at the given path and merges it
+// with environment variables. It also sets default values and performs validation.
 func LoadConfig(path string) (*Config, error) {
 	v := viper.New()
 	v.AddConfigPath(path)
@@ -64,19 +68,18 @@ func LoadConfig(path string) (*Config, error) {
 	v.SetConfigType("yaml")
 	v.AutomaticEnv()
 	v.SetEnvPrefix("GOSHIP")
-	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_")) // Use strings.NewReplacer for consistency with original
 
 	// Set default values
 	v.SetDefault("app.name", "goship-app")
 	v.SetDefault("app.env", "development")
-	v.SetDefault("server.port", ":8080")
-	v.SetDefault("server.read_timeout", 5*time.Second)
-	v.SetDefault("server.write_timeout", 10*time.Second)
-	v.SetDefault("server.idle_timeout", 120*time.Second)
-	v.SetDefault("server.shutdown_timeout", 15*time.Second)
-	// viper.SetDefault("jwt.secret", "default-super-secret-key-change-me")
-	v.SetDefault("jwt.ttl", 1*time.Hour)
-	v.SetDefault("metrics.enabled", true)
+	v.SetDefault("server.port", "8080")
+	v.SetDefault("server.readTimeout", "5s")
+	v.SetDefault("server.writeTimeout", "10s")
+	v.SetDefault("server.idleTimeout", "120s")
+	v.SetDefault("server.shutdownTimeout", "5s")
+	v.SetDefault("jwt.ttl", "1h")
+	v.SetDefault("metrics.enabled", false)
 	v.SetDefault("pprof.enabled", false)
 
 	if err := v.ReadInConfig(); err != nil {
@@ -97,7 +100,7 @@ func LoadConfig(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// Validate performs validation on the Config struct.
+// Validate performs structural validation on the Config instance.
 func (c *Config) Validate() error {
 	validate := validator.New()
 	return validate.Struct(c)

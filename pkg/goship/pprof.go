@@ -4,11 +4,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 )
 
-// PprofProtectionOptions defines the security mechanisms for the pprof endpoints.
+// PprofProtectionOptions defines the security configuration for pprof endpoints.
 type PprofProtectionOptions struct {
 	BasicAuth   map[string]string
 	APIKey      string
@@ -21,8 +22,8 @@ type PprofOptions struct {
 	Protection PprofProtectionOptions
 }
 
-// MountPprof mounts the pprof handlers onto the given router with optional protection.
-// It mounts the handlers under the "/debug/pprof" path.
+// MountPprof mounts the standard net/http/pprof handlers onto the router
+// under the /debug/pprof path, with optional security middleware.
 func MountPprof(router *chi.Mux, opts PprofOptions) {
 	if !opts.Enabled {
 		return
@@ -30,7 +31,7 @@ func MountPprof(router *chi.Mux, opts PprofOptions) {
 
 	pprofRouter := chi.NewRouter()
 
-	// Apply protection middleware
+	// Apply protection middleware in order: IP whitelist -> API Key -> Basic Auth
 	if len(opts.Protection.IPWhitelist) > 0 {
 		pprofRouter.Use(ipWhitelistMiddleware(opts.Protection.IPWhitelist))
 	}
@@ -41,7 +42,7 @@ func MountPprof(router *chi.Mux, opts PprofOptions) {
 		pprofRouter.Use(basicAuthMiddleware(opts.Protection.BasicAuth))
 	}
 
-	// Mount standard pprof handlers
+	// Mount the pprof handlers
 	pprofRouter.HandleFunc("/", pprof.Index)
 	pprofRouter.HandleFunc("/cmdline", pprof.Cmdline)
 	pprofRouter.HandleFunc("/profile", pprof.Profile)
@@ -57,17 +58,20 @@ func MountPprof(router *chi.Mux, opts PprofOptions) {
 	router.Mount("/debug/pprof", pprofRouter)
 }
 
+// ipWhitelistMiddleware restricts access to a list of allowed IP addresses.
 func ipWhitelistMiddleware(whitelist []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
+			remoteIP, _, err := net.SplitHostPort(r.RemoteAddr)
 			if err != nil {
 				// If splitting fails, use RemoteAddr directly (might be just IP)
-				clientIP = r.RemoteAddr
+				remoteIP = r.RemoteAddr
+				// Attempted content added Internal Server Error here, but original's fallback is also valid.
+				// Let's keep the original's fallback for robustness if RemoteAddr is not host:port.
 			}
 
 			for _, ip := range whitelist {
-				if ip == clientIP {
+				if ip == remoteIP {
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -77,6 +81,7 @@ func ipWhitelistMiddleware(whitelist []string) func(http.Handler) http.Handler {
 	}
 }
 
+// apiKeyMiddleware restricts access based on an X-API-Key header.
 func apiKeyMiddleware(apiKey string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,12 +94,13 @@ func apiKeyMiddleware(apiKey string) func(http.Handler) http.Handler {
 	}
 }
 
+// basicAuthMiddleware enforces HTTP Basic Authentication.
 func basicAuthMiddleware(credentials map[string]string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			user, pass, ok := r.BasicAuth()
 			if ok {
-				if expectedPass, userExists := credentials[user]; userExists && pass == expectedPass {
+				if expectedPass, userExists := credentials[user]; userExists && expectedPass == pass {
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -104,4 +110,3 @@ func basicAuthMiddleware(credentials map[string]string) func(http.Handler) http.
 		})
 	}
 }
-```

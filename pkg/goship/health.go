@@ -10,7 +10,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// HealthCheckFunc defines the function signature for a health check.
+// HealthCheckFunc defines the signature for a function that performs a health check.
+// It should return an error if the check fails.
 type HealthCheckFunc func(ctx context.Context) error
 
 // Check represents a single registered health check.
@@ -26,35 +27,37 @@ type HealthChecker struct {
 	logger *zap.Logger
 }
 
-// NewHealthChecker creates a new HealthChecker.
-func NewHealthChecker(logger *zap.Logger) *HealthChecker {
-	return &HealthChecker{
-		logger: logger.Named("health"),
-		checks: make([]Check, 0),
-	}
-}
-
-// RegisterHealth adds a new health check.
-func (hc *HealthChecker) RegisterHealth(name string, check HealthCheckFunc) {
-	hc.mu.Lock()
-	defer hc.mu.Unlock()
-	hc.checks = append(hc.checks, Check{Name: name, Func: check})
-	hc.logger.Info("Registered health check", zap.String("name", name))
-}
-
-// CheckStatus represents the result of a single health check.
+// CheckStatus represents the result of an individual health check.
 type CheckStatus struct {
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
 }
 
-// HealthResponse is the JSON response for the health endpoints.
+// HealthResponse is the top-level JSON structure for health endpoint responses.
 type HealthResponse struct {
 	Status string                 `json:"status"`
 	Checks map[string]CheckStatus `json:"checks,omitempty"`
 }
 
-// healthzHandler provides a simple liveness probe.
+// NewHealthChecker creates a new HealthChecker instance.
+func NewHealthChecker(logger *zap.Logger) *HealthChecker {
+	return &HealthChecker{
+		logger: logger.Named("health"),
+		checks: make([]Check, 0), // Initialize checks slice
+	}
+}
+
+// RegisterHealth adds a new health check to be executed by the readiness probe.
+// This method is safe for concurrent use.
+func (hc *HealthChecker) RegisterHealth(name string, check HealthCheckFunc) {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	hc.checks = append(hc.checks, Check{Name: name, Func: check})
+	hc.logger.Info("Registered health check", zap.String("name", name)) // Keep original log
+}
+
+// healthzHandler returns an HTTP handler for the liveness probe (/healthz).
+// It always returns a 200 OK status to indicate the service is running.
 func (hc *HealthChecker) healthzHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -63,7 +66,8 @@ func (hc *HealthChecker) healthzHandler() http.HandlerFunc {
 	}
 }
 
-// readyzHandler provides a readiness probe that executes all registered checks.
+// readyzHandler returns an HTTP handler for the readiness probe (/readyz).
+// It executes all registered health checks concurrently with a timeout.
 func (hc *HealthChecker) readyzHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		hc.mu.RLock()
@@ -108,4 +112,3 @@ func (hc *HealthChecker) readyzHandler() http.HandlerFunc {
 		})
 	}
 }
-
